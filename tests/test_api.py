@@ -197,6 +197,25 @@ def test_webhook_output_is_recursively_redacted(fake_api) -> None:
     assert payload["attempts"][0]["request"]["token"] == "[REDACTED]"
     assert payload["ingress"]["baseUrl"] == "https://example.test"
 
+    extra = api.redact(
+        {
+            "Authorization": "Bearer secret",
+            "api_key": "k1",
+            "apiKey": "k2",
+            "password": "pw",
+            "cookie": "sid=1",
+            "safe": "ok",
+        }
+    )
+    assert extra == {
+        "Authorization": "[REDACTED]",
+        "api_key": "[REDACTED]",
+        "apiKey": "[REDACTED]",
+        "password": "[REDACTED]",
+        "cookie": "[REDACTED]",
+        "safe": "ok",
+    }
+
 
 def test_models_drop_snapshot_account_and_trim_instances(fake_api) -> None:
     state, origin = fake_api
