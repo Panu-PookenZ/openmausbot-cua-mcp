@@ -175,6 +175,8 @@ def openmausbot_set_companion_setting(
     value: Annotated[Any, Field(description="New JSON-compatible value for the setting.")],
 ) -> dict[str, Any]:
     """Atomically update one existing key in OpenMausBot's companion settings."""
+    if not writes_enabled():
+        return _writes_disabled()
     try:
         return write_companion_setting(key, value)
     except (OpenMausBotConnectionError, OSError) as exc:

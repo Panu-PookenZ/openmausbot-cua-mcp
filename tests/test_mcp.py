@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -115,6 +116,20 @@ def test_mcp_write_tools_are_disabled_without_environment(monkeypatch) -> None:
             "paired session token"
         ),
     }
+
+
+def test_companion_setting_write_is_disabled_without_environment(tmp_path: Path, monkeypatch) -> None:
+    from openmausbot_cua_mcp import server
+
+    settings_path = tmp_path / "companion-settings.json"
+    settings_path.write_text('{"keepAwake": false}\n', encoding="utf-8")
+    monkeypatch.setenv("OPENMAUSBOT_COMPANION_SETTINGS_FILE", str(settings_path))
+    monkeypatch.delenv("OPENMAUSBOT_ENABLE_ADMIN_WRITES", raising=False)
+
+    result = server.openmausbot_set_companion_setting("keepAwake", True)
+    assert result["ok"] is False
+    assert "admin writes are disabled" in result["error"]
+    assert '"keepAwake": false' in settings_path.read_text(encoding="utf-8")
 
 
 def test_permissions_status_asks_embedded_daemon_read_only(monkeypatch) -> None:

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -180,7 +182,13 @@ def run_cua(arguments: list[str], timeout: int = DEFAULT_TIMEOUT_SECONDS) -> Com
             "CUA_DRIVER_RS_TELEMETRY_ENABLED": "0",
         }
     )
-    max_output = int(os.environ.get("OPENMAUSBOT_CUA_MAX_OUTPUT_CHARS", DEFAULT_MAX_OUTPUT_CHARS))
+    raw_max = os.environ.get("OPENMAUSBOT_CUA_MAX_OUTPUT_CHARS", str(DEFAULT_MAX_OUTPUT_CHARS))
+    try:
+        max_output = int(raw_max)
+        if max_output <= 0:
+            max_output = DEFAULT_MAX_OUTPUT_CHARS
+    except ValueError:
+        max_output = DEFAULT_MAX_OUTPUT_CHARS
     try:
         result = subprocess.run(
             build_cua_argv(connection.command, connection.socket_path, arguments),
@@ -199,10 +207,16 @@ def run_cua(arguments: list[str], timeout: int = DEFAULT_TIMEOUT_SECONDS) -> Com
             socket_path=str(connection.socket_path),
         )
     except subprocess.TimeoutExpired as exc:
+        if isinstance(exc.stdout, bytes):
+            partial_stdout = exc.stdout.decode("utf-8", errors="replace")[:max_output]
+        elif isinstance(exc.stdout, str):
+            partial_stdout = exc.stdout[:max_output]
+        else:
+            partial_stdout = ""
         return CommandResult(
             ok=False,
             returncode=-1,
-            stdout=(exc.stdout or "")[:max_output] if isinstance(exc.stdout, str) else "",
+            stdout=partial_stdout,
             stderr=f"cua-driver timed out after {timeout} seconds",
             socket_path=str(connection.socket_path),
         )
@@ -235,25 +249,41 @@ def read_companion_settings() -> dict[str, Any]:
 
 def write_companion_setting(key: str, value: Any) -> dict[str, Any]:
     path = companion_settings_file()
-    settings = read_companion_settings()
-    if key not in settings:
-        return {
-            "ok": False,
-            "error": f"Unknown companion setting: {key}",
-            "allowed_keys": sorted(settings),
-        }
-    settings[key] = value
-    try:
-        serialized = json.dumps(settings, ensure_ascii=False, indent=2) + "\n"
-    except (TypeError, ValueError) as exc:
-        return {"ok": False, "error": f"Setting value is not JSON serializable: {exc}"}
+    lock_path = path.with_name(f".{path.name}.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+", encoding="utf-8") as lock_fh:
+        fcntl.flock(lock_fh, fcntl.LOCK_EX)
+        settings = read_companion_settings()
+        if key not in settings:
+            return {
+                "ok": False,
+                "error": f"Unknown companion setting: {key}",
+                "allowed_keys": sorted(settings),
+            }
+        current = settings[key]
+        if current is not None:
+            if isinstance(current, bool) != isinstance(value, bool) or type(value) is not type(current):
+                return {
+                    "ok": False,
+                    "error": (
+                        f"Invalid type for {key}: expected {type(current).__name__}, "
+                        f"got {type(value).__name__}"
+                    ),
+                }
+        settings[key] = value
+        try:
+            serialized = json.dumps(settings, ensure_ascii=False, indent=2) + "\n"
+        except (TypeError, ValueError) as exc:
+            return {"ok": False, "error": f"Setting value is not JSON serializable: {exc}"}
 
-    temporary = path.with_name(f".{path.name}.tmp-{os.getpid()}")
-    try:
         mode = path.stat().st_mode
-        temporary.write_text(serialized, encoding="utf-8")
-        os.chmod(temporary, mode)
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.tmp-", dir=str(path.parent))
+        temporary = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(serialized)
+            os.chmod(temporary, mode)
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
     return {"ok": True, "key": key, "value": value, "settings": settings}

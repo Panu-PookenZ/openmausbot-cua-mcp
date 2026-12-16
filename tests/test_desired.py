@@ -122,3 +122,13 @@ def test_soul_files_are_joined_in_declared_order(fake_api, tmp_path: Path) -> No
 
     expected = b"base\n\ncommon"
     assert result["request"]["body"]["soul"]["bytes"] == len(expected)
+
+
+def test_invalid_yaml_raises_api_error(fake_api, tmp_path: Path) -> None:
+    pytest.importorskip("yaml")
+    _state, origin = fake_api
+    path = tmp_path / "broken.yaml"
+    path.write_text("version: 1\nbots: [\n", encoding="utf-8")
+
+    with pytest.raises(OpenMausBotApiError, match="Invalid desired-state YAML"):
+        desired.plan(ApiClient(origin), path)

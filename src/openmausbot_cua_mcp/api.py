@@ -152,7 +152,7 @@ def resolve_token() -> str | None:
 
 
 def redact(obj: Any) -> Any:
-    """Recursively redact secrets, tokens, and webhook delivery URLs."""
+    """Recursively redact secrets, tokens, credentials, and webhook delivery URLs."""
     if isinstance(obj, dict):
         redacted = {}
         for key, value in obj.items():
@@ -160,9 +160,12 @@ def redact(obj: Any) -> Any:
             if (
                 "secret" in lowered
                 or "token" in lowered
-                or "url" in lowered
-                and isinstance(value, str)
-                and "/hooks/" in value
+                or "password" in lowered
+                or "authorization" in lowered
+                or "api_key" in lowered
+                or "apikey" in lowered
+                or "cookie" in lowered
+                or ("url" in lowered and isinstance(value, str) and "/hooks/" in value)
             ):
                 redacted[key] = "[REDACTED]"
             else:

@@ -42,7 +42,10 @@ def _load_document(path: Path) -> dict[str, Any]:
                 raise OpenMausBotApiError(
                     "YAML desired-state files require the optional 'yaml' extra (PyYAML)."
                 ) from exc
-            payload = yaml.safe_load(text)
+            try:
+                payload = yaml.safe_load(text)
+            except yaml.YAMLError as exc:
+                raise OpenMausBotApiError(f"Invalid desired-state YAML file: {exc}") from exc
         else:
             payload = json.loads(text)
     except (json.JSONDecodeError, ValueError) as exc:

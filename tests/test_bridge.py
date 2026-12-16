@@ -113,10 +113,41 @@ def test_companion_setting_write_is_guarded_and_atomic(tmp_path: Path, monkeypat
     assert rejected["ok"] is False
     assert read_companion_settings()["keepAwake"] is False
 
+    wrong_type = write_companion_setting("keepAwake", "yes")
+    assert wrong_type["ok"] is False
+    assert "Invalid type" in wrong_type["error"]
+    assert read_companion_settings()["keepAwake"] is False
+
     accepted = write_companion_setting("keepAwake", True)
     assert accepted["ok"] is True
     assert read_companion_settings()["keepAwake"] is True
     assert not list(tmp_path.glob(".companion-settings.json.tmp-*"))
+
+
+def test_run_cua_timeout_decodes_bytes_stdout_and_handles_bad_max_output(tmp_path: Path, monkeypatch) -> None:
+    import subprocess
+    from openmausbot_cua_mcp import bridge
+
+    driver = tmp_path / "slow-driver"
+    driver.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    driver.chmod(0o755)
+    socket_path = tmp_path / "driver.sock"
+    socket_path.touch()
+    connection = tmp_path / "cua-connection.json"
+    _write_connection(connection, driver, socket_path)
+    monkeypatch.setenv("OPENMAUSBOT_CUA_CONNECTION_FILE", str(connection))
+    monkeypatch.setenv("OPENMAUSBOT_CUA_MAX_OUTPUT_CHARS", "not-an-int")
+
+    def fake_timeout(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired(cmd="cua", timeout=1, output=b"partial-output\n")
+
+    monkeypatch.setattr(bridge.subprocess, "run", fake_timeout)
+
+    result = run_cua(["call", "list_apps"], timeout=1)
+
+    assert result.ok is False
+    assert result.returncode == -1
+    assert "partial-output" in result.stdout
 
 
 def test_connection_environment_only_forwards_cua_driver_keys(tmp_path: Path, monkeypatch) -> None:
